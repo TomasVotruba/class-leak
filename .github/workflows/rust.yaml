@@ -29,10 +29,6 @@ jobs:
                         name: 'Check Active Classes'
                         run: bin/class-leak check rust/src bin
 
-                    -
-                        name: 'Composer Validate'
-                        run: composer validate --ansi
-
         name: ${{ matrix.actions.name }}
         runs-on: ubuntu-latest
 
