@@ -3,12 +3,14 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use regex::RegexSet;
+
 use crate::hierarchy::{Hierarchy, NameMatcher};
 use crate::php::DeclaredClass;
 use crate::runner::Usages;
 
 /// Types collected by framework magic, e.g. entry points or tagged services.
-const DEFAULT_TYPES_TO_SKIP: [&str; 51] = [
+const DEFAULT_TYPES_TO_SKIP: [&str; 56] = [
     r"Symfony\Component\Console\Application",
     r"Symfony\Component\HttpKernel\DependencyInjection\Extension",
     r"Symfony\Component\DependencyInjection\Extension\Extension",
@@ -59,10 +61,16 @@ const DEFAULT_TYPES_TO_SKIP: [&str; 51] = [
     r"JMS\Serializer\EventDispatcher\EventSubscriberInterface",
     r"Illuminate\Foundation\Http\Kernel",
     r"Illuminate\Contracts\Console\Kernel",
+    r"Illuminate\Console\Command",
+    r"Illuminate\View\Component",
+    r"Illuminate\Database\Eloquent\Factories\Factory",
+    r"Illuminate\Database\Seeder",
+    // found by the name of the model
+    r"*\Policies\*Policy",
     r"Doctrine\Migrations\AbstractMigration",
 ];
 
-const DEFAULT_ATTRIBUTES_TO_SKIP: [&str; 9] = [
+const DEFAULT_ATTRIBUTES_TO_SKIP: [&str; 10] = [
     r"Symfony\Component\Console\Attribute\AsCommand",
     r"Symfony\Component\HttpKernel\Attribute\AsController",
     r"Symfony\Component\Routing\Attribute\Route",
@@ -72,6 +80,7 @@ const DEFAULT_ATTRIBUTES_TO_SKIP: [&str; 9] = [
     r"Twig\Attribute\AsTwigFunction",
     r"Twig\Attribute\AsTwigFilter",
     r"Twig\Attribute\AsTwigTest",
+    r"ApiPlatform\Metadata\ApiResource",
 ];
 
 /// Entry points, called by the router or the test runner.
@@ -122,6 +131,9 @@ impl Filter {
         usages: &Usages,
         hierarchy: &Hierarchy,
     ) -> Vec<(PathBuf, DeclaredClass)> {
+        let dynamic_names =
+            RegexSet::new(usages.dynamic_names.iter().map(|name| format!("^{name}$")))
+                .expect("literal parts are escaped");
         let implemented_interfaces: HashSet<String> = classes
             .iter()
             .flat_map(|(_, class)| class.interfaces.iter().cloned())
@@ -138,6 +150,7 @@ impl Filter {
                         .iter()
                         .any(|interface| usages.injected_names.contains(interface))
                     && !self.is_skipped(class, hierarchy)
+                    && !dynamic_names.is_match(&class.name)
             })
             .collect()
     }

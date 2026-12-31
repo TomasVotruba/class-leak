@@ -81,3 +81,16 @@ fn fails_on_short_attribute_name() {
             .contains("is a short name")
     );
 }
+
+#[test]
+fn skips_classes_named_in_strings_configs_and_templates() {
+    let result = run_on("indirect", Options::default());
+    assert_eq!(names(&result.unused_parent_less_classes), ["Demo\\Unused"]);
+
+    // only the given paths are searched
+    let result = run_on("indirect/src", Options::default());
+    assert_eq!(
+        names(&result.unused_parent_less_classes),
+        ["Demo\\InConfig", "Demo\\InTemplate", "Demo\\Unused"]
+    );
+}

@@ -1,7 +1,6 @@
 //! Reads one PHP file: names it uses, types its constructors inject and the class it declares.
 
 use std::collections::HashSet;
-use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -12,6 +11,8 @@ use php_parser::visitor::nsresolver::{Namespace, NamespaceResolver};
 use php_parser::visitor::walk::for_each_child;
 use php_parser::{Arena, Config};
 use regex::bytes::Regex;
+
+use crate::finder::read_file;
 
 /// The newest supported version, to detect modern syntax on any project.
 const PHP_VERSION: Version = Version::new(8, 5);
@@ -37,6 +38,9 @@ const BUILTIN_DOC_TYPES: [&str; 20] = [
     "never",
 ];
 
+const NAMESPACE_REGISTERING_METHODS: [&str; 4] =
+    ["load", "addPsr4", "setPsr4", "registerNamespace"];
+
 /// Raw strings of a Doctrine ORM or ODM entity.
 const ENTITY_MARKERS: [&str; 6] = [
     r"Doctrine\ODM\MongoDB\Mapping\Annotations",
@@ -55,6 +59,8 @@ fn regex(pattern: &str) -> Regex {
 #[derive(Debug, Default)]
 pub struct PhpFile {
     pub used_names: HashSet<String>,
+    /// Names put together at runtime, as globs, e.g. "App\\Transport\\*".
+    pub dynamic_names: HashSet<String>,
     /// Types injected as constructor parameters.
     pub injected_names: HashSet<String>,
     /// Each declared class with its direct parents.
@@ -75,8 +81,7 @@ pub struct DeclaredClass {
 }
 
 pub fn read(path: &Path) -> Result<PhpFile, String> {
-    let source = fs::read(path)
-        .map_err(|error| format!("Could not read file \"{}\": {error}", path.display()))?;
+    let source = read_file(path)?;
 
     parse(&source)
         .map_err(|message| format!("Could not parse file \"{}\": {message}", path.display()))
@@ -148,6 +153,32 @@ impl<'a> Collector<'a> {
                 }
             }
             Node::StmtClassMethod(method) => self.collect_constructor(node, method),
+            Node::ScalarString(_) => self.collect_string_name(node, parent),
+            Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) | Node::ExprBinaryConcat(_)
+                if !matches!(
+                    parent,
+                    Some(
+                        Node::ExprBinaryConcat(_)
+                            | Node::ScalarEncapsed(_)
+                            | Node::ScalarHeredoc(_)
+                    )
+                ) =>
+            {
+                let mut parts = Vec::new();
+                string_parts(node, &mut parts);
+                self.file.dynamic_names.extend(dynamic_name(&parts));
+            }
+            // these register a whole namespace, that is no usage
+            Node::ExprMethodCall(call)
+                if call.method.as_ref().is_some_and(|method| {
+                    NAMESPACE_REGISTERING_METHODS.contains(&ast::to_string(method).as_str())
+                }) =>
+            {
+                if let Some(var) = &call.var {
+                    self.visit(var, Some(node), is_in_class);
+                }
+                return;
+            }
             // the parser does not walk the type of a constant
             Node::StmtClassConstList(const_list) => {
                 if let Some(const_type) = &const_list.r#type {
@@ -182,6 +213,27 @@ impl<'a> Collector<'a> {
         };
 
         self.file.used_names.insert(name);
+    }
+
+    /// "App\\Mailer", "App\\Mailer::send" or a namespace to complete, "App\\Transport\\".
+    fn collect_string_name(&mut self, node: &Node<'a>, parent: Option<&Node<'a>>) {
+        let mut parts = Vec::new();
+        string_parts(node, &mut parts);
+        let [Some(value)] = parts.as_slice() else {
+            self.file.dynamic_names.extend(dynamic_name(&parts));
+            return;
+        };
+
+        let name = value.split("::").next().unwrap_or_default();
+        let name = name.trim_start_matches('\\');
+        if name.ends_with('\\') {
+            if matches!(parent, Some(Node::Argument(_))) {
+                parts.push(None);
+                self.file.dynamic_names.extend(dynamic_name(&parts));
+            }
+        } else if name.contains(['\\', '_']) && CLASS_NAME.is_match(name.as_bytes()) {
+            self.file.used_names.insert(name.to_string());
+        }
     }
 
     /// Returns whether the nested classes are to be ignored.
@@ -388,6 +440,84 @@ fn name_parts<'n, 'a>(node: &'n Node<'a>) -> &'n [Node<'a>] {
     parts.as_deref().unwrap_or_default()
 }
 
+/// Literal parts of a string, None for those known only at runtime.
+fn string_parts(node: &Node, parts: &mut Vec<Option<String>>) {
+    let nested = match node {
+        Node::ExprBinaryConcat(concat) => {
+            for side in [&concat.left, &concat.right].into_iter().flatten() {
+                string_parts(side, parts);
+            }
+            return;
+        }
+        Node::ScalarEncapsed(encapsed) => &encapsed.parts,
+        Node::ScalarHeredoc(heredoc) => &heredoc.parts,
+        Node::ScalarString(string) => {
+            let value = String::from_utf8_lossy(string.value.unwrap_or_default());
+            let value = value.trim_matches(['\'', '"']).replace(r"\\", r"\");
+            parts.push(Some(value));
+            return;
+        }
+        Node::ScalarEncapsedStringPart(part) => {
+            let value = String::from_utf8_lossy(part.value.unwrap_or_default());
+            parts.push(Some(value.replace(r"\\", r"\")));
+            return;
+        }
+        _ => {
+            parts.push(None);
+            return;
+        }
+    };
+
+    for part in nested.iter().flatten() {
+        string_parts(part, parts);
+    }
+}
+
+/// Pattern of a class name with runtime parts. Needs a separator before the first of them
+/// and 2 known words, as "App\*" would match everything.
+fn dynamic_name(parts: &[Option<String>]) -> Option<String> {
+    let literals: Vec<&str> = parts.iter().flatten().map(String::as_str).collect();
+    let is_name = literals
+        .iter()
+        .flat_map(|literal| literal.bytes())
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'\\'));
+    let prefix = parts.split(Option::is_none).next()?.iter().flatten();
+    let prefix = prefix.map(String::as_str).collect::<String>();
+    let prefix = prefix.trim_start_matches('\\');
+
+    if parts.iter().all(Option::is_some)
+        || !is_name
+        || !prefix.contains(['\\', '_'])
+        || word_count(&literals.join("\\")) < 2
+    {
+        return None;
+    }
+
+    // a runtime part is a single word, only a longer prefix is precise enough to match all below
+    let runtime_part = match (word_count(prefix) > 2, prefix.contains('\\')) {
+        (true, _) => r"[\w\\]+",
+        (false, true) => r"\w+",
+        (false, false) => "[^_]+",
+    };
+    let pattern: String = parts
+        .iter()
+        .map(|part| {
+            part.as_deref()
+                .map_or(runtime_part.to_string(), regex::escape)
+        })
+        .collect();
+
+    Some(pattern.trim_start_matches(r"\\").to_string())
+}
+
+fn word_count(name: &str) -> usize {
+    let separators: &[char] = if name.contains('\\') { &['\\'] } else { &['_'] };
+
+    name.split(separators)
+        .filter(|word| !word.is_empty())
+        .count()
+}
+
 /// Doc comment before the first token of the node. One placed after an attribute does not count.
 fn doc_comment<'a>(node: &Node<'a>) -> Option<&'a [u8]> {
     let (attribute_groups, modifiers, keyword) = match node {
@@ -570,6 +700,67 @@ mod tests {
             sorted(&file.used_names),
             ["ConstType", "HookParam", "InHook"]
         );
+    }
+
+    #[test]
+    fn collects_names_in_strings() {
+        let file = source(
+            r#"$a = ['App\Mailer', '\App\Sender::send', "App\\Quoted", 'Some_Old_Name'];
+            $b = ['word', 'App\Some text', 'App\Prefix\\'];"#,
+        );
+
+        assert_eq!(
+            sorted(&file.used_names),
+            [r"App\Mailer", r"App\Quoted", r"App\Sender", "Some_Old_Name"]
+        );
+        assert!(file.dynamic_names.is_empty());
+    }
+
+    #[test]
+    fn collects_dynamic_names() {
+        for (code, name, expected) in [
+            (r"'App\Transport\\' . $a;", r"App\Transport\Mail", true),
+            (
+                r"'App\Transport\\' . $a;",
+                r"App\Transport\Mail\Smtp",
+                false,
+            ),
+            (
+                r"'App\Core\Transport\\' . $a;",
+                r"App\Core\Transport\Mail\Smtp",
+                true,
+            ),
+            (
+                r"'\\App\\Graph\\' . $a . '\\' . b() . 'Graph';",
+                r"App\Graph\Os\CpuGraph",
+                true,
+            ),
+            (
+                r"'\\App\\Graph\\' . $a . '\\' . b() . 'Graph';",
+                r"App\Graph\Os\Cpu",
+                false,
+            ),
+            (r#""Aws\\{$a}\\{$a}Client";"#, r"Aws\S3\S3Client", true),
+            (r"'Old_Form_' . $a;", "Old_Form_Edit", true),
+            (r"'Old_Form_' . $a;", "Old_Form_Edit_Page", false),
+            (r"Name::toClass($a, 'App\OS\\');", r"App\OS\Linux", true),
+            // too broad, or no class name
+            (r"'App\\' . $a;", r"App\Mail", false),
+            (r"$a . '\Some\Type';", r"App\Some\Type", false),
+            (r"'Class App\Some\\' . $a;", r"App\Some\Type", false),
+            (
+                r"$services->load('App\Some\\', 'src');",
+                r"App\Some\Type",
+                false,
+            ),
+        ] {
+            let is_match = source(code).dynamic_names.iter().any(|pattern| {
+                regex::Regex::new(&format!("^{pattern}$"))
+                    .unwrap()
+                    .is_match(name)
+            });
+            assert_eq!(is_match, expected, "{code} on {name}");
+        }
     }
 
     #[test]
