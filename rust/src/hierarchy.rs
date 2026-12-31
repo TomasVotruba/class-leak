@@ -1,4 +1,4 @@
-//! Declared parents of the scanned classes. PHP asks the autoloader of the project instead.
+//! Declared parents of the scanned classes.
 
 use std::collections::{HashMap, HashSet};
 

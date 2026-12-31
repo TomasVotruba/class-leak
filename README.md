@@ -10,6 +10,8 @@ Find leaking classes that you never use... and get rid of them.
 composer require tomasvotruba/class-leak --dev
 ```
 
+The tool is written in Rust and does not run your code. The first run builds the binary, so a [Rust toolchain](https://rustup.rs) is required, on Linux or macOS.
+
 ## Usage
 
 Pass directories you want to check:
@@ -23,6 +25,14 @@ Make sure to exclude `/tests` directories, to keep reporting classes that are us
 <br>
 
 Many types are excluded by default, as they're collected by framework magic, e.g. console command classes.
+
+<br>
+
+Class names in strings count as used too, even those put together at runtime, e.g. `'App\\Transport\\' . $type`. Do you use classes in configs or templates? Add their directories, so XML, YAML, NEON, JSON, Twig, Latte, PHTML and TPL files are searched as well:
+
+```bash
+vendor/bin/class-leak check src config templates
+```
 
 <br>
 
@@ -49,18 +59,6 @@ Do you want to skip classes using a specific attribute?
 ```bash
 vendor/bin/class-leak check src --skip-attribute="App\\Attribute\\AsController"
 ```
-
-<br>
-
-## Fast mode (Rust port, experimental)
-
-A Rust port of the same checks is included, see [rust/README.md](rust/README.md). Enable it with `--blink`:
-
-```bash
-vendor/bin/class-leak check src --blink
-```
-
-It reuses the same options and output. The `bin/class-leak-rust` launcher builds the binary on first run, so a [Rust toolchain](https://rustup.rs) is required.
 
 <br>
 

@@ -55,6 +55,10 @@ fn is_php_file(path: &Path, extensions: &[String]) -> bool {
     }
 }
 
+pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|error| format!("Could not read file \"{}\": {error}", path.display()))
+}
+
 /// Detects executables without extension, e.g. "bin/console".
 fn has_php_shebang(path: &Path) -> bool {
     let Ok(file) = File::open(path) else {
@@ -105,7 +109,7 @@ impl<'a> SkippedPaths<'a> {
 mod tests {
     use super::*;
 
-    const FIXTURE: &str = "../tests/Finder/Fixture";
+    const FIXTURE: &str = "tests/fixtures/finder";
 
     fn find(path: &str, extensions: &[&str], paths_to_skip: &[&str]) -> Vec<PathBuf> {
         let extensions: Vec<String> = extensions.iter().map(ToString::to_string).collect();
@@ -136,7 +140,7 @@ mod tests {
 
     #[test]
     fn finds_executable_by_shebang() {
-        let files = find("../tests/Finder/FixtureShebang", &["php"], &[]);
+        let files = find("tests/fixtures/finder-shebang", &["php"], &[]);
         assert_eq!(files.len(), 1);
         assert!(files[0].ends_with("console"));
     }

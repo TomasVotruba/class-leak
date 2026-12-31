@@ -1,7 +1,7 @@
 //! Reads all files in parallel, then finds the unused classes.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -10,7 +10,9 @@ use crate::cli::Options;
 use crate::filter::Filter;
 use crate::finder::{SkippedPaths, find_php_files};
 use crate::hierarchy::Hierarchy;
-use crate::php::{self, PhpFile};
+use crate::magento;
+use crate::mentions;
+use crate::php::{self, DeclaredClass};
 use crate::report::UnusedClasses;
 
 /// Deeply nested code needs more than the default 2 MB. Only the used part takes memory.
@@ -19,6 +21,8 @@ const STACK_SIZE: usize = 64 * 1024 * 1024;
 #[derive(Default)]
 pub struct Usages {
     pub names: HashSet<String>,
+    /// Patterns of names put together at runtime.
+    pub dynamic_names: HashSet<String>,
     pub injected_names: HashSet<String>,
 }
 
@@ -38,9 +42,10 @@ pub fn run(options: &Options) -> Result<UnusedClasses, String> {
     let mut hierarchy = Hierarchy::default();
     let mut classes = Vec::new();
 
-    let files = read_all(&paths)?;
-    for (path, file) in paths.into_iter().zip(files) {
+    let files = read_all(&paths, php::read)?;
+    for (path, file) in paths.iter().cloned().zip(files) {
         usages.names.extend(file.used_names);
+        usages.dynamic_names.extend(file.dynamic_names);
         usages.injected_names.extend(file.injected_names);
         for (class_name, parent_names) in file.hierarchy {
             hierarchy.add(class_name, parent_names);
@@ -53,15 +58,62 @@ pub fn run(options: &Options) -> Result<UnusedClasses, String> {
         }
     }
 
-    Ok(UnusedClasses::group(
-        filter.unused_classes(classes, &usages, &hierarchy),
-    ))
+    let mut unused_classes = filter.unused_classes(classes, &usages, &hierarchy);
+    remove_mentioned(&mut unused_classes, &options.paths, &paths)?;
+
+    Ok(UnusedClasses::group(unused_classes))
+}
+
+/// Removes classes named in a config or template, or called by a Magento alias.
+fn remove_mentioned(
+    unused_classes: &mut Vec<(PathBuf, DeclaredClass)>,
+    paths: &[String],
+    php_files: &[PathBuf],
+) -> Result<(), String> {
+    // a single word is too vague to be a class name
+    let class_names: HashSet<String> = unused_classes
+        .iter()
+        .map(|(_, class)| class.name.clone())
+        .filter(|name| name.contains(['\\', '_']))
+        .collect();
+    if class_names.is_empty() {
+        return Ok(());
+    }
+
+    let mut files = find_php_files(paths, &mentions::EXTENSIONS.map(ToString::to_string))?;
+    files.retain(|file| mentions::is_source(file));
+
+    let mut mentioned_names: HashSet<String> =
+        read_all(&files, |file| mentions::read(file, &class_names))?
+            .into_iter()
+            .flatten()
+            .collect();
+
+    let mut prefixes: HashMap<String, HashSet<String>> = HashMap::new();
+    for (prefix, group) in read_all(&files, magento::read_prefixes)?
+        .into_iter()
+        .flatten()
+    {
+        prefixes.entry(prefix).or_default().insert(group);
+    }
+    let aliases = magento::aliases(&class_names, &prefixes);
+    if !aliases.is_empty() {
+        files.extend_from_slice(php_files);
+        let called_names = read_all(&files, |file| magento::read(file, &aliases))?;
+        mentioned_names.extend(called_names.into_iter().flatten());
+    }
+
+    unused_classes.retain(|(_, class)| !mentioned_names.contains(&class.name));
+
+    Ok(())
 }
 
 /// Results are in the order of the paths, whichever thread comes first.
-fn read_all(paths: &[PathBuf]) -> Result<Vec<PhpFile>, String> {
-    let results: Vec<OnceLock<Result<PhpFile, String>>> =
-        paths.iter().map(|_| OnceLock::new()).collect();
+fn read_all<T: Send + Sync>(
+    paths: &[PathBuf],
+    read: impl Fn(&Path) -> Result<T, String> + Sync,
+) -> Result<Vec<T>, String> {
+    let results: Vec<OnceLock<Result<T, String>>> = paths.iter().map(|_| OnceLock::new()).collect();
     let next_index = AtomicUsize::new(0);
     let worker_count = thread::available_parallelism()
         .map_or(1, usize::from)
@@ -75,7 +127,7 @@ fn read_all(paths: &[PathBuf]) -> Result<Vec<PhpFile>, String> {
                     loop {
                         let index = next_index.fetch_add(1, Ordering::Relaxed);
                         let Some(path) = paths.get(index) else { break };
-                        let _ = results[index].set(php::read(path));
+                        let _ = results[index].set(read(path));
                     }
                 })
                 .map_err(|error| format!("Could not start a thread: {error}"))?;
