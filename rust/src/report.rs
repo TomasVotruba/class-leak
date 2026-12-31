@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Serializer;
 use serde_json::ser::PrettyFormatter;
 
+use crate::families::Family;
 use crate::php::DeclaredClass;
 
 #[derive(Debug, Default, Serialize)]
@@ -15,6 +16,8 @@ pub struct UnusedClasses {
     pub unused_parent_less_classes: Vec<UnusedClass>,
     pub unused_classes_with_parents: Vec<UnusedClass>,
     pub unused_traits: Vec<UnusedClass>,
+    /// Skipped, as likely loaded from their directory.
+    pub skipped_families: Vec<Family>,
 }
 
 #[derive(Debug, Serialize)]
@@ -25,9 +28,10 @@ pub struct UnusedClass {
 }
 
 impl UnusedClasses {
-    pub fn group(classes: Vec<(PathBuf, DeclaredClass)>) -> Self {
+    pub fn group(classes: Vec<(PathBuf, DeclaredClass)>, skipped_families: Vec<Family>) -> Self {
         let mut result = UnusedClasses {
             unused_class_count: classes.len(),
+            skipped_families,
             ..UnusedClasses::default()
         };
 
@@ -65,6 +69,8 @@ pub fn print(unused_classes: &UnusedClasses, is_json: bool) -> u8 {
         println!("{}", unused_classes.to_json());
         return 0;
     }
+
+    print_families(&unused_classes.skipped_families);
 
     if unused_classes.unused_class_count == 0 {
         println!("\n [OK] All services are used. Great job!");
@@ -107,6 +113,23 @@ fn print_group(title: &str, classes: &[UnusedClass]) {
     }
 }
 
+fn print_families(families: &[Family]) {
+    if families.is_empty() {
+        return;
+    }
+
+    let current_directory = env::current_dir().unwrap_or_default();
+    println!("\nSkipped, likely loaded from their directory:");
+    for family in families {
+        println!(
+            "{} - {} classes of {}",
+            relative_path(&family.directory, &current_directory).display(),
+            family.class_count,
+            family.parent
+        );
+    }
+}
+
 fn relative_path<'a>(path: &'a Path, directory: &Path) -> &'a Path {
     path.strip_prefix(directory).unwrap_or(path)
 }
@@ -127,11 +150,14 @@ mod tests {
 
     #[test]
     fn groups_by_kind() {
-        let result = UnusedClasses::group(vec![
-            class("A", true, false),
-            class("B", false, false),
-            class("C", false, true),
-        ]);
+        let result = UnusedClasses::group(
+            vec![
+                class("A", true, false),
+                class("B", false, false),
+                class("C", false, true),
+            ],
+            Vec::new(),
+        );
 
         assert_eq!(result.unused_class_count, 3);
         assert_eq!(result.unused_classes_with_parents[0].class, "A");
@@ -141,7 +167,7 @@ mod tests {
 
     #[test]
     fn prints_json() {
-        let result = UnusedClasses::group(vec![class(r"App\Foo", false, false)]);
+        let result = UnusedClasses::group(vec![class(r"App\Foo", false, false)], Vec::new());
 
         assert_eq!(
             result.to_json(),
@@ -155,7 +181,8 @@ mod tests {
         }
     ],
     "unused_classes_with_parents": [],
-    "unused_traits": []
+    "unused_traits": [],
+    "skipped_families": []
 }"#
         );
     }

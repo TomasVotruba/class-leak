@@ -13,5 +13,8 @@ Parent types are read from the scanned files. A parent outside of them, e.g. in 
 - `src/php.rs` - used names, constructor types and the declared class of one file
 - `src/hierarchy.rs` - parent types and `*` patterns
 - `src/filter.rs` - default skips and the search for unused classes
+- `src/mentions.rs` - class names in configs and templates
+- `src/magento.rs` - Magento 1 class aliases
+- `src/families.rs` - classes likely loaded from their directory
 - `src/report.rs` - text and JSON output
 - `src/runner.rs` - runs it all, files in parallel

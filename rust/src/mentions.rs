@@ -23,6 +23,10 @@ pub fn is_source(path: &Path) -> bool {
     !file_name.contains("baseline") && !path.iter().any(|part| part == "node_modules")
 }
 
+pub fn is_blade(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(".blade.php")
+}
+
 /// Which of the class names are in the file.
 pub fn read(path: &Path, class_names: &HashSet<String>) -> Result<Vec<String>, String> {
     Ok(find(&read_file(path)?, class_names))

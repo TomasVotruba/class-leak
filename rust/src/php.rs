@@ -38,6 +38,11 @@ const BUILTIN_DOC_TYPES: [&str; 20] = [
     "never",
 ];
 
+const AUTOCONFIGURE_ATTRIBUTES: [&str; 2] = [
+    r"Symfony\Component\DependencyInjection\Attribute\Autoconfigure",
+    r"Symfony\Component\DependencyInjection\Attribute\AutoconfigureTag",
+];
+
 const NAMESPACE_REGISTERING_METHODS: [&str; 4] =
     ["load", "addPsr4", "setPsr4", "registerNamespace"];
 
@@ -61,6 +66,12 @@ pub struct PhpFile {
     pub used_names: HashSet<String>,
     /// Names put together at runtime, as globs, e.g. "App\\Transport\\*".
     pub dynamic_names: HashSet<String>,
+    /// The same with a single known word, e.g. "App\\" . $name, a hint only.
+    pub vague_names: HashSet<String>,
+    /// Types with all their children registered as Symfony services.
+    pub autoconfigured_types: Vec<String>,
+    /// Strings that can be a short class name, to complete the vague ones.
+    pub words: HashSet<String>,
     /// Types injected as constructor parameters.
     pub injected_names: HashSet<String>,
     /// Each declared class with its direct parents.
@@ -166,7 +177,20 @@ impl<'a> Collector<'a> {
             {
                 let mut parts = Vec::new();
                 string_parts(node, &mut parts);
-                self.file.dynamic_names.extend(dynamic_name(&parts));
+                self.collect_dynamic_name(&parts);
+            }
+            Node::ExprMethodCall(call)
+                if call.method.as_ref().is_some_and(|method| {
+                    ast::to_string(method) == "registerForAutoconfiguration"
+                }) =>
+            {
+                if let Some(Node::Argument(argument)) = call.args.iter().flatten().next()
+                    && let Some(Node::ExprClassConstFetch(fetch)) = &argument.expr
+                    && let Some(class) = &fetch.class
+                {
+                    let name = self.resolve_name(class);
+                    self.file.autoconfigured_types.extend(name);
+                }
             }
             // these register a whole namespace, that is no usage
             Node::ExprMethodCall(call)
@@ -220,7 +244,7 @@ impl<'a> Collector<'a> {
         let mut parts = Vec::new();
         string_parts(node, &mut parts);
         let [Some(value)] = parts.as_slice() else {
-            self.file.dynamic_names.extend(dynamic_name(&parts));
+            self.collect_dynamic_name(&parts);
             return;
         };
 
@@ -229,11 +253,23 @@ impl<'a> Collector<'a> {
         if name.ends_with('\\') {
             if matches!(parent, Some(Node::Argument(_))) {
                 parts.push(None);
-                self.file.dynamic_names.extend(dynamic_name(&parts));
+                self.collect_dynamic_name(&parts);
             }
         } else if name.contains(['\\', '_']) && CLASS_NAME.is_match(name.as_bytes()) {
             self.file.used_names.insert(name.to_string());
+        } else if name.starts_with(|first: char| first.is_ascii_uppercase())
+            && CLASS_NAME.is_match(name.as_bytes())
+        {
+            self.file.words.insert(name.to_string());
         }
+    }
+
+    fn collect_dynamic_name(&mut self, parts: &[Option<String>]) {
+        match dynamic_name(parts) {
+            Some(DynamicName::Precise(name)) => self.file.dynamic_names.insert(name),
+            Some(DynamicName::Vague(name)) => self.file.vague_names.insert(name),
+            None => false,
+        };
     }
 
     /// Returns whether the nested classes are to be ignored.
@@ -297,6 +333,13 @@ impl<'a> Collector<'a> {
             if let Node::StmtClassMethod(method) = stmt {
                 attributes.extend(self.attribute_names(method.attr_groups.as_deref()));
             }
+        }
+
+        if attributes
+            .iter()
+            .any(|attribute| AUTOCONFIGURE_ATTRIBUTES.contains(&attribute.as_str()))
+        {
+            self.file.autoconfigured_types.push(name.clone());
         }
 
         // flags, interfaces and attributes add up over all classes of the file
@@ -473,9 +516,15 @@ fn string_parts(node: &Node, parts: &mut Vec<Option<String>>) {
     }
 }
 
-/// Pattern of a class name with runtime parts. Needs a separator before the first of them
-/// and 2 known words, as "App\*" would match everything.
-fn dynamic_name(parts: &[Option<String>]) -> Option<String> {
+/// Pattern of a class name with runtime parts.
+enum DynamicName {
+    Precise(String),
+    /// A single known word, as "App\*" matches everything.
+    Vague(String),
+}
+
+/// Needs a separator before the first runtime part.
+fn dynamic_name(parts: &[Option<String>]) -> Option<DynamicName> {
     let literals: Vec<&str> = parts.iter().flatten().map(String::as_str).collect();
     let is_name = literals
         .iter()
@@ -485,16 +534,13 @@ fn dynamic_name(parts: &[Option<String>]) -> Option<String> {
     let prefix = prefix.map(String::as_str).collect::<String>();
     let prefix = prefix.trim_start_matches('\\');
 
-    if parts.iter().all(Option::is_some)
-        || !is_name
-        || !prefix.contains(['\\', '_'])
-        || word_count(&literals.join("\\")) < 2
-    {
+    if parts.iter().all(Option::is_some) || !is_name || !prefix.contains(['\\', '_']) {
         return None;
     }
 
     // a runtime part is a single word, only a longer prefix is precise enough to match all below
-    let runtime_part = match (word_count(prefix) > 2, prefix.contains('\\')) {
+    let is_vague = word_count(&literals.join("\\")) < 2;
+    let runtime_part = match (is_vague || word_count(prefix) > 2, prefix.contains('\\')) {
         (true, _) => r"[0-9A-Za-z_\\]+",
         (false, true) => "[0-9A-Za-z_]+",
         (false, false) => "[0-9A-Za-z]+",
@@ -506,8 +552,13 @@ fn dynamic_name(parts: &[Option<String>]) -> Option<String> {
                 .map_or(runtime_part.to_string(), regex::escape)
         })
         .collect();
+    let pattern = pattern.trim_start_matches(r"\\").to_string();
 
-    Some(pattern.trim_start_matches(r"\\").to_string())
+    Some(if is_vague {
+        DynamicName::Vague(pattern)
+    } else {
+        DynamicName::Precise(pattern)
+    })
 }
 
 fn word_count(name: &str) -> usize {
@@ -761,6 +812,26 @@ mod tests {
             });
             assert_eq!(is_match, expected, "{code} on {name}");
         }
+    }
+
+    #[test]
+    fn collects_vague_names_with_words() {
+        let file = source(r"$a = ['UserModel', 'some_key']; '\\App\\' . $b . '\\' . $c;");
+
+        assert!(file.dynamic_names.is_empty());
+        assert_eq!(file.vague_names.len(), 1);
+        assert_eq!(sorted(&file.words), ["UserModel"]);
+    }
+
+    #[test]
+    fn collects_autoconfigured_types() {
+        let file = source(
+            r"namespace App; use Symfony\Component\DependencyInjection\Attribute\AutoconfigureTag;
+            #[AutoconfigureTag] interface Widget {}
+            $container->registerForAutoconfiguration(Rule::class)->addTag('rule');",
+        );
+
+        assert_eq!(file.autoconfigured_types, [r"App\Widget", r"App\Rule"]);
     }
 
     #[test]

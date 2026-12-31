@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use crate::cli::Options;
+use crate::families;
 use crate::filter::Filter;
 use crate::finder::{SkippedPaths, find_php_files};
 use crate::hierarchy::Hierarchy;
@@ -23,6 +24,10 @@ pub struct Usages {
     pub names: HashSet<String>,
     /// Patterns of names put together at runtime.
     pub dynamic_names: HashSet<String>,
+    pub vague_names: HashSet<String>,
+    pub words: HashSet<String>,
+    /// Types with all their children registered as services.
+    pub autoconfigured_types: Vec<String>,
     pub injected_names: HashSet<String>,
 }
 
@@ -46,6 +51,11 @@ pub fn run(options: &Options) -> Result<UnusedClasses, String> {
     for (path, file) in paths.iter().cloned().zip(files) {
         usages.names.extend(file.used_names);
         usages.dynamic_names.extend(file.dynamic_names);
+        usages.vague_names.extend(file.vague_names);
+        usages.words.extend(file.words);
+        usages
+            .autoconfigured_types
+            .extend(file.autoconfigured_types);
         usages.injected_names.extend(file.injected_names);
         for (class_name, parent_names) in file.hierarchy {
             hierarchy.add(class_name, parent_names);
@@ -58,10 +68,13 @@ pub fn run(options: &Options) -> Result<UnusedClasses, String> {
         }
     }
 
+    let family_sizes = families::sizes(&classes, &hierarchy);
     let mut unused_classes = filter.unused_classes(classes, &usages, &hierarchy);
     remove_mentioned(&mut unused_classes, &options.paths, &paths)?;
 
-    Ok(UnusedClasses::group(unused_classes))
+    let families = families::extract(&mut unused_classes, &family_sizes, &hierarchy);
+
+    Ok(UnusedClasses::group(unused_classes, families))
 }
 
 /// Removes classes named in a config or template, or called by a Magento alias.
@@ -82,6 +95,13 @@ fn remove_mentioned(
 
     let mut files = find_php_files(paths, &mentions::EXTENSIONS.map(ToString::to_string))?;
     files.retain(|file| mentions::is_source(file));
+    // inline HTML of a template is not parsed
+    files.extend(
+        php_files
+            .iter()
+            .filter(|file| mentions::is_blade(file))
+            .cloned(),
+    );
 
     let mut mentioned_names: HashSet<String> =
         read_all(&files, |file| mentions::read(file, &class_names))?

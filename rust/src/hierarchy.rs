@@ -13,6 +13,10 @@ impl Hierarchy {
         self.0.insert(class_name, parent_names);
     }
 
+    pub fn parents(&self, class_name: &str) -> &[String] {
+        self.0.get(class_name).map_or(&[], Vec::as_slice)
+    }
+
     /// Whether the type or any of its ancestors is one of the names, or the type matches a glob.
     pub fn is_any_of(&self, type_name: &str, names: &NameMatcher) -> bool {
         if names.globs.iter().any(|glob| glob.is_match(type_name)) {
