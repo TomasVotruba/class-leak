@@ -1,17 +1,2 @@
-composer.lock
-/vendor
-
-.phpunit.cache
-
-
-bootstrap/cache/*
-!bootstrap/cache/.gitkeep
-
-storage/*
-
-# avoid commiting scoper phar file
-php-scoper.phar
-
-# Rust port compiled binary (bin/class-leak-rust launcher builds it)
-/bin/.class-leak-rust.bin
-.phpunit.result.cache
+# compiled binary, bin/class-leak builds it
+/bin/.class-leak.bin

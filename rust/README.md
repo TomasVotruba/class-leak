@@ -1,24 +1,10 @@
-# Class Leak - Rust port
+# Class Leak in Rust
 
-A Rust port of the `class-leak check` command, built on [php-parser-in-rust](https://github.com/rectorphp/php-parser-in-rust). It is what `vendor/bin/class-leak check --blink` runs.
+Built on [php-parser-in-rust](https://github.com/rectorphp/php-parser-in-rust). `bin/class-leak` builds the binary on first use, then runs it. To build it ahead, run `make build` in the repository root. Tests run with `make test`.
 
-## Usage
+The exit code is `1` when unused classes are found, `0` otherwise. With `--json` it is `0` in both cases.
 
-`bin/class-leak-rust` builds the binary on first use, then runs it. It takes the options of the PHP command:
-
-```bash
-bin/class-leak-rust check src --skip-type="App\\Contract\\SomeInterface" --json
-```
-
-To build it ahead, run `make build` in the repository root. Tests run with `make test`.
-
-The exit code is `1` when unused classes are found, `0` otherwise. With `--json` it is `0` in both cases, as in PHP.
-
-## Differences from the PHP engine
-
-- **Parent types.** PHP asks the autoloader of the project whether a class is of a skipped type. The Rust port reads parents from the scanned files. A parent outside of them, e.g. in `vendor/`, is matched by its name, but its own parents are not known.
-- **Files.** A file passed directly is checked, PHP only looks into directories.
-- **Attributes in JSON** are always a list. PHP prints an object when a class has the same attribute twice.
+Parent types are read from the scanned files. A parent outside of them, e.g. in `vendor/`, is matched by its name, but its own parents are not known.
 
 ## Layout
 

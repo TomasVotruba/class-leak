@@ -1,4 +1,17 @@
-#!/usr/bin/env php
-<?php
+#!/usr/bin/env bash
+# Launcher of the Rust binary. Builds the binary on first use, then runs it.
+set -euo pipefail
 
-require __DIR__ . '/class-leak.php';
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BINARY="$ROOT/bin/.class-leak.bin"
+
+if [ ! -x "$BINARY" ]; then
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "class-leak: Rust toolchain not found; cannot build the binary, see https://rustup.rs" >&2
+        exit 1
+    fi
+    # stdout is for the report only
+    (cd "$ROOT/rust" && cargo build --release --locked && cp target/release/class-leak "$BINARY") >&2
+fi
+
+exec "$BINARY" "$@"

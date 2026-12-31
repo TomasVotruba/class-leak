@@ -49,7 +49,6 @@ impl UnusedClasses {
         result
     }
 
-    /// Same as JSON_PRETTY_PRINT in PHP.
     fn to_json(&self) -> String {
         let mut json = Vec::new();
         let formatter = PrettyFormatter::with_indent(b"    ");
@@ -141,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn prints_same_json_as_php() {
+    fn prints_json() {
         let result = UnusedClasses::group(vec![class(r"App\Foo", false, false)]);
 
         assert_eq!(

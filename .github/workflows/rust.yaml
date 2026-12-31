@@ -8,17 +8,31 @@ on:
 
 jobs:
     rust:
-        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                actions:
+                    -
+                        name: 'Coding Standard'
+                        run: cargo fmt --manifest-path rust/Cargo.toml --check && cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
 
-        defaults:
-            run:
-                working-directory: rust
+                    -
+                        name: 'Tests'
+                        run: make test
+
+                    # builds the binary through the launcher
+                    -
+                        name: 'Smoke Run'
+                        run: bin/class-leak check rust/tests/fixtures/runner --json | jq -e '.unused_class_count == 3'
+
+                    -
+                        name: 'Composer Validate'
+                        run: composer validate --ansi
+
+        name: ${{ matrix.actions.name }}
+        runs-on: ubuntu-latest
 
         steps:
             -   uses: actions/checkout@v5
 
-            -   run: cargo fmt --check
-
-            -   run: cargo clippy --all-targets --locked -- -D warnings
-
-            -   run: cargo test --locked
+            -   run: ${{ matrix.actions.run }}

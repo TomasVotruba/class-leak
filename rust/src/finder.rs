@@ -105,7 +105,7 @@ impl<'a> SkippedPaths<'a> {
 mod tests {
     use super::*;
 
-    const FIXTURE: &str = "../tests/Finder/Fixture";
+    const FIXTURE: &str = "tests/fixtures/finder";
 
     fn find(path: &str, extensions: &[&str], paths_to_skip: &[&str]) -> Vec<PathBuf> {
         let extensions: Vec<String> = extensions.iter().map(ToString::to_string).collect();
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn finds_executable_by_shebang() {
-        let files = find("../tests/Finder/FixtureShebang", &["php"], &[]);
+        let files = find("tests/fixtures/finder-shebang", &["php"], &[]);
         assert_eq!(files.len(), 1);
         assert!(files[0].ends_with("console"));
     }

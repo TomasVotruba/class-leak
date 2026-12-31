@@ -47,7 +47,7 @@ const ENTITY_MARKERS: [&str; 6] = [
     "@Document",
 ];
 
-/// ASCII classes on bytes, same as PHP regexes without the "u" flag.
+/// ASCII classes on bytes.
 fn regex(pattern: &str) -> Regex {
     Regex::new(&format!("(?-u){pattern}")).expect("pattern is valid")
 }
@@ -170,7 +170,7 @@ impl<'a> Collector<'a> {
 
     fn collect_used_name(&mut self, node: &Node<'a>, parent: Option<&Node<'a>>) {
         let name = match parent {
-            // the PHP engine skips direct names of a method too, that is its return type
+            // a direct name in a method is its return type, that alone is no usage
             Some(Node::StmtNamespace(_) | Node::ExprFunctionCall(_) | Node::StmtClassMethod(_)) => {
                 return;
             }
@@ -247,7 +247,7 @@ impl<'a> Collector<'a> {
             }
         }
 
-        // flags, interfaces and attributes add up over all classes of the file, as in the PHP engine
+        // flags, interfaces and attributes add up over all classes of the file
         let class = self.file.class.get_or_insert_default();
         class.name = name;
         class.is_trait = matches!(node, Node::StmtTrait(_));
@@ -388,7 +388,7 @@ fn name_parts<'n, 'a>(node: &'n Node<'a>) -> &'n [Node<'a>] {
     parts.as_deref().unwrap_or_default()
 }
 
-/// Doc comment before the first token of the node. One placed after an attribute does not count, as in the PHP engine.
+/// Doc comment before the first token of the node. One placed after an attribute does not count.
 fn doc_comment<'a>(node: &Node<'a>) -> Option<&'a [u8]> {
     let (attribute_groups, modifiers, keyword) = match node {
         Node::StmtClass(class) => (&class.attr_groups, &class.modifiers, class.class_tkn),
@@ -456,7 +456,7 @@ mod tests {
     const TESTS_NAMESPACE: &str = r"TomasVotruba\ClassLeak\Tests";
 
     fn read_fixture(file: &str) -> PhpFile {
-        read(&Path::new("../tests").join(file)).unwrap()
+        read(&Path::new("tests/fixtures").join(file)).unwrap()
     }
 
     fn sorted(names: &HashSet<String>) -> Vec<&str> {
@@ -471,9 +471,7 @@ mod tests {
 
     #[test]
     fn reads_class_with_attributes() {
-        let class = read_fixture("ClassNameResolver/Fixture/SomeClass.php")
-            .class
-            .unwrap();
+        let class = read_fixture("class-name/SomeClass.php").class.unwrap();
         let namespace = format!(r"{TESTS_NAMESPACE}\ClassNameResolver\Fixture");
 
         assert_eq!(class.name, format!(r"{namespace}\SomeClass"));
@@ -489,10 +487,10 @@ mod tests {
 
     #[test]
     fn skips_class_with_api_tag_only() {
-        let any_comment = read_fixture("ClassNameResolver/Fixture/ClassWithAnyComment.php");
+        let any_comment = read_fixture("class-name/ClassWithAnyComment.php");
         assert!(any_comment.class.is_some());
 
-        let api_comment = read_fixture("ClassNameResolver/Fixture/ClassWithApiComment.php");
+        let api_comment = read_fixture("class-name/ClassWithApiComment.php");
         assert!(api_comment.class.is_none());
 
         assert!(
@@ -542,7 +540,7 @@ mod tests {
                 vec![r"Source\ThirdUsedClass"],
             ),
         ] {
-            let php_file = read_fixture(&format!("UseImportsResolver/Fixture/{file}"));
+            let php_file = read_fixture(&format!("used-names/{file}"));
             let expected: Vec<String> = expected
                 .into_iter()
                 .map(|name| format!(r"{TESTS_NAMESPACE}\UseImportsResolver\{name}"))
@@ -576,8 +574,7 @@ mod tests {
 
     #[test]
     fn collects_constructor_types() {
-        let file =
-            read_fixture("ConstructorParamTypeResolver/Fixture/WithConstructorInjection.php");
+        let file = read_fixture("constructor-types/WithConstructorInjection.php");
         let source = format!(r"{TESTS_NAMESPACE}\ConstructorParamTypeResolver\Source");
 
         assert_eq!(
@@ -591,9 +588,7 @@ mod tests {
 
     #[test]
     fn collects_constructor_docblock_collections() {
-        let file = read_fixture(
-            "ConstructorParamTypeResolver/Fixture/WithDocBlockCollectionInjection.php",
-        );
+        let file = read_fixture("constructor-types/WithDocBlockCollectionInjection.php");
         let source = format!(r"{TESTS_NAMESPACE}\ConstructorParamTypeResolver\Source");
 
         assert_eq!(
@@ -611,7 +606,7 @@ mod tests {
 
     #[test]
     fn fails_on_parse_error() {
-        let path = Path::new("../tests/UseImportsResolver/Fixture/ParseError.php");
+        let path = Path::new("tests/fixtures/used-names/ParseError.php");
         assert!(read(path).unwrap_err().contains("Could not parse file"));
     }
 }

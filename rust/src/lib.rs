@@ -1,4 +1,4 @@
-//! Finds classes that are declared but never used, same as `vendor/bin/class-leak check`.
+//! Finds classes that are declared but never used.
 
 pub mod cli;
 pub mod filter;

@@ -10,6 +10,8 @@ Find leaking classes that you never use... and get rid of them.
 composer require tomasvotruba/class-leak --dev
 ```
 
+The tool is written in Rust and does not run your code. The first run builds the binary, so a [Rust toolchain](https://rustup.rs) is required, on Linux or macOS.
+
 ## Usage
 
 Pass directories you want to check:
@@ -49,18 +51,6 @@ Do you want to skip classes using a specific attribute?
 ```bash
 vendor/bin/class-leak check src --skip-attribute="App\\Attribute\\AsController"
 ```
-
-<br>
-
-## Fast mode (Rust port, experimental)
-
-A Rust port of the same checks is included, see [rust/README.md](rust/README.md). Enable it with `--blink`:
-
-```bash
-vendor/bin/class-leak check src --blink
-```
-
-It reuses the same options and output. The `bin/class-leak-rust` launcher builds the binary on first run, so a [Rust toolchain](https://rustup.rs) is required.
 
 <br>
 

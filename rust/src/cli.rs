@@ -45,7 +45,7 @@ pub fn parse(arguments: &[String]) -> Result<Options, String> {
                 continue;
             }
             // kept for backward compatibility
-            "--ansi" => continue,
+            "--ansi" | "--blink" => continue,
             _ => {}
         }
 
