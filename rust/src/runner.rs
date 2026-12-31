@@ -22,6 +22,7 @@ const STACK_SIZE: usize = 64 * 1024 * 1024;
 #[derive(Default)]
 pub struct Usages {
     pub names: HashSet<String>,
+    pub string_names: HashSet<String>,
     /// Patterns of names put together at runtime.
     pub dynamic_names: HashSet<String>,
     pub vague_names: HashSet<String>,
@@ -50,6 +51,7 @@ pub fn run(options: &Options) -> Result<UnusedClasses, String> {
     let files = read_all(&paths, php::read)?;
     for (path, file) in paths.iter().cloned().zip(files) {
         usages.names.extend(file.used_names);
+        usages.string_names.extend(file.string_names);
         usages.dynamic_names.extend(file.dynamic_names);
         usages.vague_names.extend(file.vague_names);
         usages.words.extend(file.words);

@@ -16,6 +16,19 @@ static CLASS_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
 static ALIAS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?-u)[A-Za-z]\w*/\w+").expect("pattern is valid"));
 
+/// "helper('cms')" is short for "helper('cms/data')", in XML it is module="cms".
+static HELPER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?-u)(?:helper\(\s*|\bmodule=)['"](\w+)['"]"#).expect("pattern is valid")
+});
+
+static BLOCK_GROUP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?-u)_blockGroup\s*=\s*['"](\w+)['"]"#).expect("pattern is valid")
+});
+
+static BLOCK_CONTROLLER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?-u)_controller\s*=\s*['"](\w+)['"]"#).expect("pattern is valid")
+});
+
 /// Class prefixes with their alias groups, from one config.
 pub fn read_prefixes(path: &Path) -> Result<Vec<(String, String)>, String> {
     if path.extension().is_none_or(|extension| extension != "xml") {
@@ -72,9 +85,31 @@ pub fn read(
 }
 
 fn find(contents: &[u8], aliases: &HashMap<String, HashSet<&String>>) -> Vec<String> {
-    ALIAS
+    let to_lowercase = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_lowercase();
+
+    let direct_aliases = ALIAS
         .find_iter(contents)
-        .map(|alias| String::from_utf8_lossy(alias.as_bytes()).to_lowercase())
+        .map(|alias| to_lowercase(alias.as_bytes()));
+    let helper_aliases = HELPER
+        .captures_iter(contents)
+        .map(|captures| format!("{}/data", to_lowercase(&captures[1])));
+
+    // a container creates its grid or form by its own properties
+    let block_group = BLOCK_GROUP
+        .captures(contents)
+        .map_or("adminhtml".to_string(), |captures| {
+            to_lowercase(&captures[1])
+        });
+    let block_aliases = BLOCK_CONTROLLER
+        .captures_iter(contents)
+        .flat_map(|captures| {
+            let controller = to_lowercase(&captures[1]);
+            ["grid", "edit_form"].map(|name| format!("{block_group}/{controller}_{name}"))
+        });
+
+    direct_aliases
+        .chain(helper_aliases)
+        .chain(block_aliases)
         .filter_map(|alias| aliases.get(&alias))
         .flatten()
         .map(ToString::to_string)
@@ -89,7 +124,8 @@ mod tests {
     fn finds_classes_by_alias() {
         let config = b"<blocks><cms><class>Mage_Cms_Block</class></cms></blocks>
             <models><cms><class>Mage_Cms_Model</class></cms>
-            <cms_resource> <class>Mage_Cms_Model_Resource</class></cms_resource></models>";
+            <cms_resource> <class>Mage_Cms_Model_Resource</class></cms_resource></models>
+            <helpers><cms><class>Mage_Cms_Helper</class></cms></helpers>";
         let mut prefixes: HashMap<String, HashSet<String>> = HashMap::new();
         for (prefix, group) in find_prefixes(config) {
             prefixes.entry(prefix).or_default().insert(group);
@@ -100,6 +136,8 @@ mod tests {
             "Mage_Cms_Model_Resource_Page",
             "Mage_Cms_Model_Resource_Page_Collection",
             "Other_Cms_Block_Page_Edit",
+            "Mage_Cms_Block_Page_Grid",
+            "Mage_Cms_Helper_Data",
         ]
         .map(ToString::to_string)
         .into();
@@ -116,6 +154,11 @@ mod tests {
                     "Mage_Cms_Model_Resource_Page",
                     "Mage_Cms_Model_Resource_Page_Collection",
                 ],
+            ),
+            ("Mage::helper('cms')", vec!["Mage_Cms_Helper_Data"]),
+            (
+                "$this->_blockGroup = 'cms'; $this->_controller = 'page';",
+                vec!["Mage_Cms_Block_Page_Grid"],
             ),
             ("<block type=\"cms/page_editor\" />", vec![]),
             ("'other/page_edit'", vec![]),

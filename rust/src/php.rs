@@ -30,6 +30,9 @@ static ARRAY_SUFFIX: LazyLock<Regex> = LazyLock::new(|| regex(r"(\\?[A-Za-z_][\w
 static GENERIC_COLLECTION: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\b(?:non-empty-array|non-empty-list|array|iterable|list)<([^<>]+)>"));
 
+/// "*Bundle.php" of a file search, its classes are loaded by their suffix.
+static FILE_PATTERN: LazyLock<Regex> = LazyLock::new(|| regex(r"^(?:.*/)?\*([A-Z]\w{3,})\.php$"));
+
 static CLASS_NAME: LazyLock<Regex> = LazyLock::new(|| regex(r"^\\?[A-Za-z_][\w\\]*$"));
 
 const BUILTIN_DOC_TYPES: [&str; 20] = [
@@ -43,8 +46,8 @@ const AUTOCONFIGURE_ATTRIBUTES: [&str; 2] = [
     r"Symfony\Component\DependencyInjection\Attribute\AutoconfigureTag",
 ];
 
-const NAMESPACE_REGISTERING_METHODS: [&str; 4] =
-    ["load", "addPsr4", "setPsr4", "registerNamespace"];
+/// These register a whole namespace or exclude files, that is no usage.
+const NO_USAGE_METHODS: [&str; 5] = ["load", "addPsr4", "setPsr4", "registerNamespace", "notName"];
 
 /// Raw strings of a Doctrine ORM or ODM entity.
 const ENTITY_MARKERS: [&str; 6] = [
@@ -64,6 +67,8 @@ fn regex(pattern: &str) -> Regex {
 #[derive(Debug, Default)]
 pub struct PhpFile {
     pub used_names: HashSet<String>,
+    /// Class names in strings, unlike in code these are case-sensitive.
+    pub string_names: HashSet<String>,
     /// Names put together at runtime, as globs, e.g. "App\\Transport\\*".
     pub dynamic_names: HashSet<String>,
     /// The same with a single known word, e.g. "App\\" . $name, a hint only.
@@ -192,10 +197,9 @@ impl<'a> Collector<'a> {
                     self.file.autoconfigured_types.extend(name);
                 }
             }
-            // these register a whole namespace, that is no usage
             Node::ExprMethodCall(call)
                 if call.method.as_ref().is_some_and(|method| {
-                    NAMESPACE_REGISTERING_METHODS.contains(&ast::to_string(method).as_str())
+                    NO_USAGE_METHODS.contains(&ast::to_string(method).as_str())
                 }) =>
             {
                 if let Some(var) = &call.var {
@@ -248,6 +252,14 @@ impl<'a> Collector<'a> {
             return;
         };
 
+        if let Some(captures) = FILE_PATTERN.captures(value.as_bytes()) {
+            let suffix = String::from_utf8_lossy(&captures[1]);
+            self.file
+                .dynamic_names
+                .insert(format!(r"[0-9A-Za-z_\\]*{suffix}"));
+            return;
+        }
+
         let name = value.split("::").next().unwrap_or_default();
         let name = name.trim_start_matches('\\');
         if name.ends_with('\\') {
@@ -256,7 +268,7 @@ impl<'a> Collector<'a> {
                 self.collect_dynamic_name(&parts);
             }
         } else if name.contains(['\\', '_']) && CLASS_NAME.is_match(name.as_bytes()) {
-            self.file.used_names.insert(name.to_string());
+            self.file.string_names.insert(name.to_string());
         } else if name.starts_with(|first: char| first.is_ascii_uppercase())
             && CLASS_NAME.is_match(name.as_bytes())
         {
@@ -761,7 +773,7 @@ mod tests {
         );
 
         assert_eq!(
-            sorted(&file.used_names),
+            sorted(&file.string_names),
             [r"App\Mailer", r"App\Quoted", r"App\Sender", "Some_Old_Name"]
         );
         assert!(file.dynamic_names.is_empty());
@@ -812,6 +824,14 @@ mod tests {
             });
             assert_eq!(is_match, expected, "{code} on {name}");
         }
+    }
+
+    #[test]
+    fn collects_suffix_of_file_pattern() {
+        let file =
+            source("$finder->name('*Bundle.php'); $finder->notName('*Interface.php'); '*.php';");
+
+        assert_eq!(sorted(&file.dynamic_names), [r"[0-9A-Za-z_\\]*Bundle"]);
     }
 
     #[test]

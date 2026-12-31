@@ -95,7 +95,7 @@ const DEFAULT_TYPES_TO_SKIP: [&str; 80] = [
     r"Doctrine\Migrations\AbstractMigration",
 ];
 
-const DEFAULT_ATTRIBUTES_TO_SKIP: [&str; 14] = [
+const DEFAULT_ATTRIBUTES_TO_SKIP: [&str; 19] = [
     r"Symfony\Component\Console\Attribute\AsCommand",
     r"Symfony\Component\HttpKernel\Attribute\AsController",
     r"Symfony\Component\Routing\Attribute\Route",
@@ -110,6 +110,12 @@ const DEFAULT_ATTRIBUTES_TO_SKIP: [&str; 14] = [
     r"Laravel\Pennant\Attributes\Name",
     r"Mcp\*\Attribute\Mcp*",
     r"PHPStan\DependencyInjection\AutowiredService",
+    r"PHPStan\DependencyInjection\Conditional",
+    // called by an event or schedule, in any framework
+    r"*Listener",
+    r"*\CronJob",
+    r"*\MessageHandler",
+    r"*\Observer",
 ];
 
 /// Entry points, called by the router or the test runner.
@@ -160,6 +166,12 @@ impl Filter {
         usages: &Usages,
         hierarchy: &Hierarchy,
     ) -> Vec<(PathBuf, DeclaredClass)> {
+        // PHP ignores the letter case of class names
+        let used_names: HashSet<String> = usages
+            .names
+            .iter()
+            .map(|name| name.to_lowercase())
+            .collect();
         let dynamic_names = compile(&usages.dynamic_names);
         let vague_names = compile(&usages.vague_names);
         let autoconfigured_types = NameMatcher::new(&usages.autoconfigured_types, &[]);
@@ -171,7 +183,8 @@ impl Filter {
         classes
             .into_iter()
             .filter(|(_, class)| {
-                !usages.names.contains(&class.name)
+                !used_names.contains(&class.name.to_lowercase())
+                    && !usages.string_names.contains(&class.name)
                     // the class is resolved through its interface
                     && !implemented_interfaces.contains(&class.name)
                     && !class
@@ -363,5 +376,17 @@ mod tests {
             unused_with(classes, &usages, false),
             [r"App\Model\PostModel", r"Other\UserModel"]
         );
+    }
+
+    #[test]
+    fn ignores_case_of_names_in_code_only() {
+        let usages = Usages {
+            names: HashSet::from([r"App\Mailer".to_string()]),
+            string_names: HashSet::from(["user_role".to_string()]),
+            ..Usages::default()
+        };
+        let classes = vec![class(r"app\Mailer", &[]), class("User_Role", &[])];
+
+        assert_eq!(unused_with(classes, &usages, false), ["User_Role"]);
     }
 }
