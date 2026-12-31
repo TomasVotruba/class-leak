@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use regex::RegexSet;
+use regex::Regex;
 
 use crate::hierarchy::{Hierarchy, NameMatcher};
 use crate::php::DeclaredClass;
@@ -131,9 +131,12 @@ impl Filter {
         usages: &Usages,
         hierarchy: &Hierarchy,
     ) -> Vec<(PathBuf, DeclaredClass)> {
-        let dynamic_names =
-            RegexSet::new(usages.dynamic_names.iter().map(|name| format!("^{name}$")))
-                .expect("literal parts are escaped");
+        // not a RegexSet, thousands of patterns are over its size limit
+        let dynamic_names: Vec<Regex> = usages
+            .dynamic_names
+            .iter()
+            .map(|name| Regex::new(&format!("^{name}$")).expect("literal parts are escaped"))
+            .collect();
         let implemented_interfaces: HashSet<String> = classes
             .iter()
             .flat_map(|(_, class)| class.interfaces.iter().cloned())
@@ -150,7 +153,7 @@ impl Filter {
                         .iter()
                         .any(|interface| usages.injected_names.contains(interface))
                     && !self.is_skipped(class, hierarchy)
-                    && !dynamic_names.is_match(&class.name)
+                    && !dynamic_names.iter().any(|name| name.is_match(&class.name))
             })
             .collect()
     }
@@ -283,5 +286,22 @@ mod tests {
         assert!(filter("App\\AsEventListener").is_ok());
         assert!(filter("*Listener").is_ok());
         assert!(filter("Override").is_ok());
+    }
+
+    #[test]
+    fn skips_dynamic_names() {
+        let usages = Usages {
+            // big projects have thousands of them
+            dynamic_names: (0..5000)
+                .map(|index| format!(r"App\\Type{index}\\[0-9A-Za-z_]+"))
+                .collect(),
+            ..Usages::default()
+        };
+        let classes = vec![
+            class(r"App\Type42\Some", &[]),
+            class(r"App\Other\Some", &[]),
+        ];
+
+        assert_eq!(unused_with(classes, &usages, false), [r"App\Other\Some"]);
     }
 }

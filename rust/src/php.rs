@@ -495,9 +495,9 @@ fn dynamic_name(parts: &[Option<String>]) -> Option<String> {
 
     // a runtime part is a single word, only a longer prefix is precise enough to match all below
     let runtime_part = match (word_count(prefix) > 2, prefix.contains('\\')) {
-        (true, _) => r"[\w\\]+",
-        (false, true) => r"\w+",
-        (false, false) => "[^_]+",
+        (true, _) => r"[0-9A-Za-z_\\]+",
+        (false, true) => "[0-9A-Za-z_]+",
+        (false, false) => "[0-9A-Za-z]+",
     };
     let pattern: String = parts
         .iter()
