@@ -1,4 +1,4 @@
-//! Families are many classes with the same parent in the same directory, nearly all of them unused.
+//! Families are many classes with the same ancestor in the same directory, nearly all of them unused.
 //! These are loaded by scanning the directory, e.g. plugins or migrations.
 
 use std::collections::HashMap;
@@ -14,8 +14,8 @@ const MIN_UNUSED_PERCENT: usize = 80;
 
 type Class = (PathBuf, DeclaredClass);
 
-/// Parent with the directory of its children.
-type Key = (String, PathBuf);
+/// Ancestor with the directory of its descendants, and whether only direct children count.
+type Key = (String, PathBuf, bool);
 
 #[derive(Debug, Serialize)]
 pub struct Family {
@@ -59,7 +59,7 @@ pub fn extract(
 
             // a class with more parents is counted only once
             let class_count = count_before - unused_classes.len();
-            let (parent, directory) = key;
+            let (parent, directory, _) = key;
             (class_count > 0).then_some(Family {
                 parent,
                 directory,
@@ -72,13 +72,36 @@ pub fn extract(
 /// Exceptions are thrown by name, so an unused one is never loaded otherwise.
 fn keys((path, class): &Class, hierarchy: &Hierarchy) -> Vec<Key> {
     let directory = path.parent().unwrap_or(Path::new(""));
+    let ancestors = ancestors(&class.name, hierarchy);
+    if ancestors.iter().any(|name| name.ends_with("Exception")) {
+        return Vec::new();
+    }
 
-    hierarchy
-        .parents(&class.name)
-        .iter()
-        .filter(|parent| !parent.ends_with("Exception"))
-        .map(|parent| (parent.clone(), directory.to_path_buf()))
+    let direct_parents = hierarchy.parents(&class.name).iter().cloned();
+    direct_parents
+        .map(|parent| (parent, directory.to_path_buf(), true))
+        .chain(
+            ancestors
+                .into_iter()
+                .map(|ancestor| (ancestor, directory.to_path_buf(), false)),
+        )
         .collect()
+}
+
+/// Parents, their parents etc., each once.
+fn ancestors(class_name: &str, hierarchy: &Hierarchy) -> Vec<String> {
+    let mut ancestors: Vec<String> = Vec::new();
+    let mut names = vec![class_name.to_string()];
+    while let Some(name) = names.pop() {
+        for parent in hierarchy.parents(&name) {
+            if !ancestors.contains(parent) && parent != class_name {
+                ancestors.push(parent.clone());
+                names.push(parent.clone());
+            }
+        }
+    }
+
+    ancestors
 }
 
 #[cfg(test)]
@@ -117,6 +140,33 @@ mod tests {
         assert_eq!(families.len(), 1);
         assert_eq!(families[0].parent, "Plugin");
         assert_eq!(families[0].directory, Path::new("/src"));
+        assert_eq!(families[0].class_count, 10);
+    }
+
+    #[test]
+    fn extracts_children_of_other_members() {
+        let mut hierarchy = Hierarchy::default();
+        let mut classes = classes("Plugin", 10, &mut hierarchy);
+        classes.extend(self::classes("Plugin0", 2, &mut hierarchy));
+        let sizes = sizes(&classes, &hierarchy);
+
+        let families = extract(&mut classes, &sizes, &hierarchy);
+
+        assert!(classes.is_empty());
+        assert_eq!(families.len(), 1);
+        assert_eq!(families[0].class_count, 12);
+    }
+
+    #[test]
+    fn extracts_unused_children_with_used_grandchildren() {
+        let mut hierarchy = Hierarchy::default();
+        let mut classes = classes("Plugin", 10, &mut hierarchy);
+        let used_classes = self::classes("Plugin0", 9, &mut hierarchy);
+        let sizes = sizes(&[classes.clone(), used_classes].concat(), &hierarchy);
+
+        let families = extract(&mut classes, &sizes, &hierarchy);
+
+        assert!(classes.is_empty());
         assert_eq!(families[0].class_count, 10);
     }
 

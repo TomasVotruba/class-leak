@@ -36,7 +36,7 @@ vendor/bin/class-leak check src config templates
 
 <br>
 
-Children of a type registered with `registerForAutoconfiguration()` or `#[AutoconfigureTag]` count as used. So do families - 10 or more classes with the same parent in the same directory, with at least 80 % of them unused. These are mostly plugins loaded from their directory, so they are listed separately and do not count as an error.
+Children of a type registered with `registerForAutoconfiguration()` or `#[AutoconfigureTag]` count as used. So do families - 10 or more classes with the same parent or ancestor in the same directory, with at least 80 % of them unused. These are mostly plugins loaded from their directory, so they are listed separately and do not count as an error.
 
 <br>
 
