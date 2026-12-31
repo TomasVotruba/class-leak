@@ -28,6 +28,14 @@ Many types are excluded by default, as they're collected by framework magic, e.g
 
 <br>
 
+Class names in strings count as used too, even those put together at runtime, e.g. `'App\\Transport\\' . $type`. Do you use classes in configs or templates? Add their directories, so XML, YAML, NEON, JSON, Twig, Latte, PHTML and TPL files are searched as well:
+
+```bash
+vendor/bin/class-leak check src config templates
+```
+
+<br>
+
 ## Exclude what you use
 
 Do you want to skip classes of certain type?

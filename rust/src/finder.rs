@@ -55,6 +55,10 @@ fn is_php_file(path: &Path, extensions: &[String]) -> bool {
     }
 }
 
+pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|error| format!("Could not read file \"{}\": {error}", path.display()))
+}
+
 /// Detects executables without extension, e.g. "bin/console".
 fn has_php_shebang(path: &Path) -> bool {
     let Ok(file) = File::open(path) else {
