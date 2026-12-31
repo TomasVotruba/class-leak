@@ -26,6 +26,10 @@ jobs:
                         run: bin/class-leak check rust/tests/fixtures/runner --json | jq -e '.unused_class_count == 3'
 
                     -
+                        name: 'Check Active Classes'
+                        run: bin/class-leak check rust/src bin
+
+                    -
                         name: 'Composer Validate'
                         run: composer validate --ansi
 
