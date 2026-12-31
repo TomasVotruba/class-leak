@@ -52,15 +52,15 @@ vendor/bin/class-leak check src --skip-attribute="App\\Attribute\\AsController"
 
 <br>
 
-## Fast mode (Go port, experimental)
+## Fast mode (Rust port, experimental)
 
-A Go port of the same checks is included as a proof of concept. Enable it with `--blink`:
+A Rust port of the same checks is included, see [rust/README.md](rust/README.md). Enable it with `--blink`:
 
 ```bash
 vendor/bin/class-leak check src --blink
 ```
 
-It reuses the same options and output. The `bin/class-leak-go` launcher builds the binary on first run, so a Go toolchain is required.
+It reuses the same options and output. The `bin/class-leak-rust` launcher builds the binary on first run, so a [Rust toolchain](https://rustup.rs) is required.
 
 <br>
 

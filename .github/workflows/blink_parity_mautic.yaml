@@ -7,8 +7,8 @@ on:
             - main
 
 env:
-    # ratchet gate: max allowed divergence between PHP and Go reports, in percent
-    # Go port reaches 0% divergence on mautic/app; keep headroom for scan growth
+    # ratchet gate: max allowed divergence between PHP and Rust reports, in percent
+    # Rust port reaches 0% divergence on mautic/app; keep headroom for scan growth
     MAX_DIFF_PERCENT: '0.01'
     # directory of mautic to scan - bounded to keep CI fast; both engines see the same input
     SCAN_PATH: '/tmp/mautic/app'
@@ -19,12 +19,6 @@ jobs:
 
         steps:
             -   uses: actions/checkout@v4
-
-            -
-                uses: actions/setup-go@v5
-                with:
-                    go-version: '1.26'
-                    cache-dependency-path: blink/go.sum
 
             -   name: Build blink binary
                 run: make build
@@ -43,30 +37,30 @@ jobs:
             -   name: Run PHP engine
                 run: php bin/class-leak check "$SCAN_PATH" --json > /tmp/php.json || true
 
-            -   name: Run blink (Go)
-                run: php bin/class-leak check "$SCAN_PATH" --json --blink > /tmp/go.json || true
+            -   name: Run blink (Rust)
+                run: php bin/class-leak check "$SCAN_PATH" --json --blink > /tmp/rust.json || true
 
             -   name: Compare reports
                 run: |
                     extract='[.unused_parent_less_classes[], .unused_classes_with_parents[], .unused_traits[]] | map(.file_path) | unique'
                     jq -S "$extract" /tmp/php.json > /tmp/php.list
-                    jq -S "$extract" /tmp/go.json > /tmp/go.list
+                    jq -S "$extract" /tmp/rust.json > /tmp/rust.list
 
-                    both=$(jq -s -r '(.[0] - (.[0] - .[1])) | length' /tmp/php.list /tmp/go.list)
-                    union=$(jq -s -r '(.[0] + .[1]) | unique | length' /tmp/php.list /tmp/go.list)
-                    only_php=$(jq -s -r '(.[0] - .[1]) | length' /tmp/php.list /tmp/go.list)
-                    only_go=$(jq -s -r '(.[1] - .[0]) | length' /tmp/php.list /tmp/go.list)
+                    both=$(jq -s -r '(.[0] - (.[0] - .[1])) | length' /tmp/php.list /tmp/rust.list)
+                    union=$(jq -s -r '(.[0] + .[1]) | unique | length' /tmp/php.list /tmp/rust.list)
+                    only_php=$(jq -s -r '(.[0] - .[1]) | length' /tmp/php.list /tmp/rust.list)
+                    only_rust=$(jq -s -r '(.[1] - .[0]) | length' /tmp/php.list /tmp/rust.list)
 
                     echo "Unused classes found by both: $both"
                     echo "Only PHP: $only_php"
-                    echo "Only Go (blink): $only_go"
+                    echo "Only Rust (blink): $only_rust"
                     echo "Union: $union"
 
                     if [ "$union" -eq 0 ]; then
                         parity='100.0'
                         diff_pct='0.0'
                     else
-                        diff_count=$((only_php + only_go))
+                        diff_count=$((only_php + only_rust))
                         parity=$(awk "BEGIN { printf \"%.2f\", (($union - $diff_count) / $union) * 100 }")
                         diff_pct=$(awk "BEGIN { printf \"%.2f\", ($diff_count / $union) * 100 }")
                     fi
@@ -78,21 +72,21 @@ jobs:
                         echo ""
                         echo "- Found by both: **$both**"
                         echo "- Only PHP: **$only_php**"
-                        echo "- Only Go (blink): **$only_go**"
+                        echo "- Only Rust (blink): **$only_rust**"
                         echo "- Parity: **${parity}%** (divergence ${diff_pct}%, threshold ${MAX_DIFF_PERCENT}%)"
                     } >> "$GITHUB_STEP_SUMMARY"
 
-                    if [ "$only_php" -gt 0 ] || [ "$only_go" -gt 0 ]; then
+                    if [ "$only_php" -gt 0 ] || [ "$only_rust" -gt 0 ]; then
                         {
                             echo ""
                             echo "<details><summary>Diverging files</summary>"
                             echo ""
                             echo '```'
                             echo "Only PHP:"
-                            jq -s -r '(.[0] - .[1])[]' /tmp/php.list /tmp/go.list
+                            jq -s -r '(.[0] - .[1])[]' /tmp/php.list /tmp/rust.list
                             echo ""
-                            echo "Only Go (blink):"
-                            jq -s -r '(.[1] - .[0])[]' /tmp/php.list /tmp/go.list
+                            echo "Only Rust (blink):"
+                            jq -s -r '(.[1] - .[0])[]' /tmp/php.list /tmp/rust.list
                             echo '```'
                             echo "</details>"
                         } >> "$GITHUB_STEP_SUMMARY"
