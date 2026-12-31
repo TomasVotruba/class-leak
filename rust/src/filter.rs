@@ -10,7 +10,7 @@ use crate::php::DeclaredClass;
 use crate::runner::Usages;
 
 /// Types collected by framework magic, e.g. entry points or tagged services.
-const DEFAULT_TYPES_TO_SKIP: [&str; 56] = [
+const DEFAULT_TYPES_TO_SKIP: [&str; 80] = [
     r"Symfony\Component\Console\Application",
     r"Symfony\Component\HttpKernel\DependencyInjection\Extension",
     r"Symfony\Component\DependencyInjection\Extension\Extension",
@@ -65,12 +65,37 @@ const DEFAULT_TYPES_TO_SKIP: [&str; 56] = [
     r"Illuminate\View\Component",
     r"Illuminate\Database\Eloquent\Factories\Factory",
     r"Illuminate\Database\Seeder",
+    r"Illuminate\Database\Migrations\Migration",
+    r"yii\db\Migration",
+    r"CodeIgniter\Database\Migration",
+    r"OCP\Migration\SimpleMigrationStep",
+    r"Shopware\Core\Framework\Migration\MigrationStep",
+    r"CodeIgniter\CLI\BaseCommand",
+    r"CodeIgniter\Config\BaseConfig",
+    r"CodeIgniter\Controller",
+    r"Joomla\CMS\Form\FormField",
+    r"Joomla\CMS\Form\Field\ListField",
+    r"Joomla\CMS\Installer\InstallerScript",
+    r"Joomla\CMS\MVC\Model\AdminModel",
+    r"Joomla\CMS\MVC\Model\BaseDatabaseModel",
+    r"Joomla\CMS\MVC\Model\ListModel",
+    r"Joomla\CMS\MVC\View\HtmlView",
+    r"Konekt\Concord\Proxies\ModelProxy",
+    r"Rector\Contract\Rector\RectorInterface",
+    r"Rector\Rector\AbstractRector",
+    r"Symfony\Component\Form\AbstractTypeExtension",
+    r"Symfony\Component\HttpKernel\Bundle\AbstractBundle",
+    r"Symfony\Component\HttpKernel\Bundle\Bundle",
+    r"Symfony\Component\HttpKernel\Kernel",
+    r"Symfony\Component\Security\Core\Authorization\Voter\Voter",
+    // found by their directory
+    r"App\Listeners\*",
     // found by the name of the model
     r"*\Policies\*Policy",
     r"Doctrine\Migrations\AbstractMigration",
 ];
 
-const DEFAULT_ATTRIBUTES_TO_SKIP: [&str; 10] = [
+const DEFAULT_ATTRIBUTES_TO_SKIP: [&str; 14] = [
     r"Symfony\Component\Console\Attribute\AsCommand",
     r"Symfony\Component\HttpKernel\Attribute\AsController",
     r"Symfony\Component\Routing\Attribute\Route",
@@ -81,6 +106,10 @@ const DEFAULT_ATTRIBUTES_TO_SKIP: [&str; 10] = [
     r"Twig\Attribute\AsTwigFilter",
     r"Twig\Attribute\AsTwigTest",
     r"ApiPlatform\Metadata\ApiResource",
+    r"Knp\Menu\Attribute\AsMenuBuilder",
+    r"Laravel\Pennant\Attributes\Name",
+    r"Mcp\*\Attribute\Mcp*",
+    r"PHPStan\DependencyInjection\AutowiredService",
 ];
 
 /// Entry points, called by the router or the test runner.
@@ -131,12 +160,9 @@ impl Filter {
         usages: &Usages,
         hierarchy: &Hierarchy,
     ) -> Vec<(PathBuf, DeclaredClass)> {
-        // not a RegexSet, thousands of patterns are over its size limit
-        let dynamic_names: Vec<Regex> = usages
-            .dynamic_names
-            .iter()
-            .map(|name| Regex::new(&format!("^{name}$")).expect("literal parts are escaped"))
-            .collect();
+        let dynamic_names = compile(&usages.dynamic_names);
+        let vague_names = compile(&usages.vague_names);
+        let autoconfigured_types = NameMatcher::new(&usages.autoconfigured_types, &[]);
         let implemented_interfaces: HashSet<String> = classes
             .iter()
             .flat_map(|(_, class)| class.interfaces.iter().cloned())
@@ -153,7 +179,10 @@ impl Filter {
                         .iter()
                         .any(|interface| usages.injected_names.contains(interface))
                     && !self.is_skipped(class, hierarchy)
+                    && !hierarchy.is_any_of(&class.name, &autoconfigured_types)
                     && !dynamic_names.iter().any(|name| name.is_match(&class.name))
+                    && !(usages.words.contains(short_name(&class.name))
+                        && vague_names.iter().any(|name| name.is_match(&class.name)))
             })
             .collect()
     }
@@ -171,6 +200,18 @@ impl Filter {
                 .iter()
                 .any(|attribute| hierarchy.is_any_of(attribute, &self.attributes))
     }
+}
+
+/// Not a RegexSet, thousands of patterns are over its size limit.
+fn compile(names: &HashSet<String>) -> Vec<Regex> {
+    names
+        .iter()
+        .map(|name| Regex::new(&format!("^{name}$")).expect("literal parts are escaped"))
+        .collect()
+}
+
+fn short_name(class_name: &str) -> &str {
+    class_name.rsplit('\\').next().unwrap_or(class_name)
 }
 
 /// Attributes are compared as fully-qualified names, so a short name never matches.
@@ -303,5 +344,24 @@ mod tests {
         ];
 
         assert_eq!(unused_with(classes, &usages, false), [r"App\Other\Some"]);
+    }
+
+    #[test]
+    fn skips_vague_dynamic_name_with_known_short_name_only() {
+        let usages = Usages {
+            vague_names: HashSet::from([r"App\\[0-9A-Za-z_\\]+".to_string()]),
+            words: HashSet::from(["UserModel".to_string()]),
+            ..Usages::default()
+        };
+        let classes = vec![
+            class(r"App\Model\UserModel", &[]),
+            class(r"App\Model\PostModel", &[]),
+            class(r"Other\UserModel", &[]),
+        ];
+
+        assert_eq!(
+            unused_with(classes, &usages, false),
+            [r"App\Model\PostModel", r"Other\UserModel"]
+        );
     }
 }
