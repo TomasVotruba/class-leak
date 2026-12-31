@@ -86,7 +86,7 @@ final class CheckCommand implements CommandInterface
      * @param string[] $fileExtension File extensions to check
      * @param bool $json Output as JSON
      * @param bool $ansi Kept for backward compatibility, colored output is always on
-     * @param bool $blink Run the fast Go port instead of the PHP engine
+     * @param bool $blink Run the fast Rust port instead of the PHP engine
      */
     public function run(
         array $paths,
@@ -101,7 +101,7 @@ final class CheckCommand implements CommandInterface
         bool $blink = false
     ): int {
         if ($blink) {
-            return $this->delegateToGo(
+            return $this->delegateToRust(
                 $paths,
                 $skipType,
                 $skipSuffix,
@@ -215,7 +215,7 @@ final class CheckCommand implements CommandInterface
      * @param string[] $skipAttribute
      * @param string[] $fileExtension
      */
-    private function delegateToGo(
+    private function delegateToRust(
         array $paths,
         array $skipType,
         array $skipSuffix,
@@ -225,9 +225,9 @@ final class CheckCommand implements CommandInterface
         bool $includeEntities,
         bool $json
     ): int {
-        $launcher = __DIR__ . '/../../bin/class-leak-go';
+        $launcher = __DIR__ . '/../../bin/class-leak-rust';
         if (! is_file($launcher)) {
-            fwrite(STDERR, 'class-leak --blink: Go launcher not found at ' . $launcher . PHP_EOL);
+            fwrite(STDERR, 'class-leak --blink: Rust launcher not found at ' . $launcher . PHP_EOL);
             return 1;
         }
 

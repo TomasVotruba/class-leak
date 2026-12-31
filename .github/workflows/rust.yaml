@@ -1,0 +1,24 @@
+name: Rust
+
+on:
+    pull_request: null
+    push:
+        branches:
+            - main
+
+jobs:
+    rust:
+        runs-on: ubuntu-latest
+
+        defaults:
+            run:
+                working-directory: rust
+
+        steps:
+            -   uses: actions/checkout@v5
+
+            -   run: cargo fmt --check
+
+            -   run: cargo clippy --all-targets --locked -- -D warnings
+
+            -   run: cargo test --locked
