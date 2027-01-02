@@ -33,6 +33,9 @@ static GENERIC_COLLECTION: LazyLock<Regex> =
 /// "*Bundle.php" of a file search, its classes are loaded by their suffix.
 static FILE_PATTERN: LazyLock<Regex> = LazyLock::new(|| regex(r"^(?:.*/)?\*([A-Z]\w{3,})\.php$"));
 
+/// Runtime part of a sprintf() format, e.g. "%s" or "%1$s".
+static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| regex(r"%(?:\d+\$)?[sdu]"));
+
 static CLASS_NAME: LazyLock<Regex> = LazyLock::new(|| regex(r"^\\?[A-Za-z_][\w\\]*$"));
 
 const BUILTIN_DOC_TYPES: [&str; 20] = [
@@ -509,12 +512,12 @@ fn string_parts(node: &Node, parts: &mut Vec<Option<String>>) {
         Node::ScalarString(string) => {
             let value = String::from_utf8_lossy(string.value.unwrap_or_default());
             let value = value.trim_matches(['\'', '"']).replace(r"\\", r"\");
-            parts.push(Some(value));
+            push_literal(&value, parts);
             return;
         }
         Node::ScalarEncapsedStringPart(part) => {
             let value = String::from_utf8_lossy(part.value.unwrap_or_default());
-            parts.push(Some(value.replace(r"\\", r"\")));
+            push_literal(&value.replace(r"\\", r"\"), parts);
             return;
         }
         _ => {
@@ -525,6 +528,16 @@ fn string_parts(node: &Node, parts: &mut Vec<Option<String>>) {
 
     for part in nested.iter().flatten() {
         string_parts(part, parts);
+    }
+}
+
+/// Placeholders of sprintf() are runtime parts too.
+fn push_literal(value: &str, parts: &mut Vec<Option<String>>) {
+    for (index, literal) in PLACEHOLDER.split(value.as_bytes()).enumerate() {
+        if index > 0 {
+            parts.push(None);
+        }
+        parts.push(Some(String::from_utf8_lossy(literal).into_owned()));
     }
 }
 
@@ -807,7 +820,35 @@ mod tests {
             (r"'Old_Form_' . $a;", "Old_Form_Edit", true),
             (r"'Old_Form_' . $a;", "Old_Form_Edit_Page", false),
             (r"Name::toClass($a, 'App\OS\\');", r"App\OS\Linux", true),
+            (r"'\\App\\Auth\\Auth' . $a;", r"App\Auth\AuthHttp", true),
+            (
+                r"sprintf('\App\Search\%s\Pdo%s', $a, $b);",
+                r"App\Search\Database\PdoMysql",
+                true,
+            ),
+            (
+                r"sprintf('\App\Search\%s\Pdo%s', $a, $b);",
+                r"App\Search\Database\Mysql",
+                false,
+            ),
+            (
+                r"const NAME = 'App\Auth\Auth%1$s';",
+                r"App\Auth\AuthHttp",
+                true,
+            ),
+            (
+                r#"sprintf("App\\Auth\\Auth%s", $a);"#,
+                r"App\Auth\AuthHttp",
+                true,
+            ),
             // too broad, or no class name
+            (r"sprintf('App\%s', $a);", r"App\Mail", false),
+            (r"sprintf('%s\Some\Type', $a);", r"App\Some\Type", false),
+            (
+                r"sprintf('Class App\Some\%s', $a);",
+                r"App\Some\Type",
+                false,
+            ),
             (r"'App\\' . $a;", r"App\Mail", false),
             (r"$a . '\Some\Type';", r"App\Some\Type", false),
             (r"'Class App\Some\\' . $a;", r"App\Some\Type", false),
